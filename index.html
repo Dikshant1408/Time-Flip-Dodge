@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Time Flip Dodge</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body {
+  margin: 0;
+  background: #050510;
+  overflow: hidden;
+  font-family: Arial, sans-serif;
+}
+canvas {
+  display: block;
+  margin: auto;
+}
+#ui {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: cyan;
+  text-align: center;
+  font-size: 15px;
+}
+#overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.85);
+  color: cyan;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+button {
+  padding: 10px 20px;
+  font-size: 16px;
+  background: cyan;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  margin: 6px;
+}
+#fullscreen {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="ui"></div>
+
+<div id="overlay"></div>
+
+<button id="fullscreen">⛶</button>
+
+<canvas id="game"></canvas>
+
+<script>
+// ===== POKI SDK SAFE INIT =====
+let pokiReady = false;
+if (window.PokiSDK) {
+  PokiSDK.init().then(() => pokiReady = true);
+}
+
+// ===== CANVAS =====
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+canvas.width = 360;
+canvas.height = 600;
+
+// ===== STATE =====
+let player, obstacles, shards;
+let score, highScore;
+let gravity, speed, flips;
+let running = false;
+let slowMo = 1;
+
+// ===== STORAGE =====
+highScore = localStorage.getItem("tfd_high") || 0;
+const firstPlay = !localStorage.getItem("tfd_played");
+
+// ===== AUDIO =====
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function beep(freq, time=0.1){
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.frequency.value = freq;
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + time);
+  osc.stop(audioCtx.currentTime + time);
+}
+
+// ===== UI =====
+const ui = document.getElementById("ui");
+const overlay = document.getElementById("overlay");
+
+// ===== THEMES =====
+const themes = [
+  { player: "#0ff", obstacle: "#ff3366" },
+  { player: "#7CFF00", obstacle: "#FF9F1C" },
+  { player: "#A855F7", obstacle: "#22D3EE" }
+];
+let theme = themes[Math.floor(Math.random()*themes.length)];
+
+// ===== START / TUTORIAL =====
+function showStart() {
+  overlay.innerHTML = `
+    <h1>⏳ Time Flip Dodge</h1>
+    <p>Tap to flip time & gravity</p>
+    <p>Flips are limited – think smart</p>
+    <p>🟡 Collect shards to recharge</p>
+    <button onclick="startGame()">Start</button>
+  `;
+}
+if (firstPlay) showStart();
+else showStart();
+
+// ===== GAME =====
+function startGame() {
+  localStorage.setItem("tfd_played", "yes");
+  overlay.style.display = "none";
+  if (pokiReady) PokiSDK.gameplayStart();
+
+  player = { x: 165, y: 280, size: 30 };
+  obstacles = [];
+  shards = [];
+  score = 0;
+  flips = 3;
+  speed = 2;
+  gravity = 1;
+  slowMo = 1;
+  running = true;
+  loop();
+}
+
+function flipTime() {
+  if (!running || flips <= 0) return;
+  gravity *= -1;
+  flips--;
+  slowMo = 0.3;
+  beep(400);
+}
+
+function spawnObstacle() {
+  obstacles.push({
+    x: Math.random() * (canvas.width - 30),
+    y: gravity > 0 ? -40 : canvas.height + 40,
+    size: 30
+  });
+}
+
+function spawnShard() {
+  shards.push({
+    x: Math.random() * (canvas.width - 20),
+    y: Math.random() * (canvas.height - 100) + 50,
+    size: 20
+  });
+}
+
+function update() {
+  score++;
+  speed += 0.0015;
+  slowMo += (1 - slowMo) * 0.05;
+
+  if (Math.random() < 0.025) spawnObstacle();
+  if (Math.random() < 0.004) spawnShard();
+
+  obstacles.forEach(o => o.y += gravity * speed * slowMo);
+  shards.forEach(s => s.y += gravity * 0.4 * slowMo);
+
+  // Collisions
+  for (let o of obstacles) {
+    if (hit(player, o)) return gameOver();
+  }
+
+  shards = shards.filter(s => {
+    if (hit(player, s)) {
+      flips = Math.min(flips + 1, 5);
+      beep(800);
+      return false;
+    }
+    return true;
+  });
+}
+
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  ctx.shadowBlur = 20;
+  ctx.shadowColor = theme.player;
+  ctx.fillStyle = theme.player;
+  ctx.fillRect(player.x, player.y, player.size, player.size);
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = theme.obstacle;
+  obstacles.forEach(o => ctx.fillRect(o.x, o.y, o.size, o.size));
+
+  ctx.fillStyle = "#FFD700";
+  shards.forEach(s => ctx.fillRect(s.x, s.y, s.size, s.size));
+
+  ui.innerHTML = `
+    Score: ${score}<br>
+    High: ${highScore}<br>
+    Flips: ${flips}
+  `;
+}
+
+function loop() {
+  if (!running) return;
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function gameOver() {
+  running = false;
+  if (pokiReady) PokiSDK.gameplayStop();
+  beep(120,0.3);
+
+  if (score > highScore) {
+    highScore = score;
+    localStorage.setItem("tfd_high", score);
+  }
+
+  overlay.style.display = "flex";
+  overlay.innerHTML = `
+    <h1>Game Over</h1>
+    <p>Score: ${score}</p>
+    <p>High Score: ${highScore}</p>
+    <button onclick="location.reload()">Play Again</button>
+  `;
+}
+
+// ===== HELPERS =====
+function hit(a,b){
+  return a.x < b.x + b.size &&
+         a.x + a.size > b.x &&
+         a.y < b.y + b.size &&
+         a.y + a.size > b.y;
+}
+
+// ===== CONTROLS =====
+window.addEventListener("click", flipTime);
+window.addEventListener("touchstart", flipTime);
+
+window.addEventListener("mousemove", e => {
+  player.x = e.clientX - canvas.offsetLeft - player.size/2;
+});
+
+window.addEventListener("touchmove", e => {
+  player.x = e.touches[0].clientX - canvas.offsetLeft - player.size/2;
+});
+
+// ===== FULLSCREEN =====
+document.getElementById("fullscreen").onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else canvas.requestFullscreen();
+};
+</script>
+
+</body>
+</html>
